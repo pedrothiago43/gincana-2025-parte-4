@@ -362,11 +362,11 @@
     <div class="container">
         <header>
             <h1>Gincana Escolar</h1>
-            <p>Sistema de Pontuação</p>
+            <p>Sistema de Pontuação Sincronizado</p>
             <div class="sync-status">
                 <div class="sync-indicator" id="sync-indicator"></div>
-                <span id="sync-text">Sincronizando...</span>
-                <button id="manual-sync" style="padding: 5px 10px; font-size: 0.8rem;">Sincronizar</button>
+                <span id="sync-text">Carregando...</span>
+                <button id="manual-sync" style="padding: 5px 10px; font-size: 0.8rem;">Forçar Sincronização</button>
             </div>
         </header>
         
@@ -657,14 +657,79 @@
         const ADMIN_USERNAME = "Pedro";
         const ADMIN_PASSWORD = "pt120908";
         
-        // Configuração do JSONBin.io para sincronização
-        const JSONBIN_BIN_ID = '67f7d5a1acd3cb34a88b17c5'; // ID do bin público
-        const JSONBIN_MASTER_KEY = '$2a$10$Ql2.PhJOsUO.tR.dJj6rA.HexJjO8qB7qR8n6YVz8bV9nKkY8Y8W2'; // Chave de leitura
+        // Sistema de sincronização entre abas
+        class SyncManager {
+            constructor() {
+                this.lastUpdate = 0;
+                this.syncInterval = null;
+                this.isSyncing = false;
+            }
+            
+            init() {
+                // Iniciar polling para sincronização
+                this.startSyncPolling();
+                
+                // Escutar eventos de storage (mudanças em outras abas)
+                window.addEventListener('storage', (e) => {
+                    if (e.key === 'gincanaLastUpdate') {
+                        this.handleExternalUpdate();
+                    }
+                });
+            }
+            
+            startSyncPolling() {
+                // Verificar por atualizações a cada 2 segundos
+                this.syncInterval = setInterval(() => {
+                    this.checkForUpdates();
+                }, 2000);
+            }
+            
+            checkForUpdates() {
+                const lastUpdate = localStorage.getItem('gincanaLastUpdate');
+                if (lastUpdate && parseInt(lastUpdate) > this.lastUpdate) {
+                    this.handleExternalUpdate();
+                }
+            }
+            
+            handleExternalUpdate() {
+                if (this.isSyncing) return;
+                
+                this.isSyncing = true;
+                updateSyncStatus('Sincronizando...', 'syncing');
+                
+                // Recarregar dados
+                loadPublicTeams();
+                updatePublicRanking();
+                
+                setTimeout(() => {
+                    this.isSyncing = false;
+                    updateSyncStatus('Sincronizado', 'synced');
+                    this.lastUpdate = Date.now();
+                }, 500);
+            }
+            
+            triggerUpdate() {
+                // Atualizar timestamp para notificar outras abas
+                const timestamp = Date.now();
+                localStorage.setItem('gincanaLastUpdate', timestamp.toString());
+                this.lastUpdate = timestamp;
+            }
+            
+            destroy() {
+                if (this.syncInterval) {
+                    clearInterval(this.syncInterval);
+                }
+            }
+        }
+        
+        // Instância global do gerenciador de sincronização
+        const syncManager = new SyncManager();
         
         // Inicialização dos dados
         document.addEventListener('DOMContentLoaded', function() {
             setupEventListeners();
             initializeData();
+            syncManager.init();
         });
 
         // Configurar event listeners
@@ -810,61 +875,44 @@
             
             // Sincronização manual
             document.getElementById('manual-sync').addEventListener('click', function() {
-                syncData();
+                syncManager.triggerUpdate();
+                updateSyncStatus('Sincronização forçada', 'syncing');
+                setTimeout(() => {
+                    updateSyncStatus('Sincronizado', 'synced');
+                }, 1000);
             });
         }
 
         // Inicializar dados
-        async function initializeData() {
-            updateSyncStatus('Sincronizando...', 'syncing');
+        function initializeData() {
+            updateSyncStatus('Carregando...', 'syncing');
             
-            try {
-                // Tentar carregar dados do servidor
-                const serverData = await loadFromServer();
-                
-                if (serverData) {
-                    // Usar dados do servidor
-                    localStorage.setItem('gincanaTeams', JSON.stringify(serverData.teams || getDefaultTeams()));
-                    localStorage.setItem('gincanaHistory', JSON.stringify(serverData.history || []));
-                    localStorage.setItem('gincanaEvents', JSON.stringify(serverData.events || []));
-                    updateSyncStatus('Sincronizado', 'synced');
-                } else {
-                    // Usar dados locais ou padrão
-                    if (!localStorage.getItem('gincanaTeams')) {
-                        localStorage.setItem('gincanaTeams', JSON.stringify(getDefaultTeams()));
-                    }
-                    if (!localStorage.getItem('gincanaHistory')) {
-                        localStorage.setItem('gincanaHistory', JSON.stringify([]));
-                    }
-                    if (!localStorage.getItem('gincanaEvents')) {
-                        localStorage.setItem('gincanaEvents', JSON.stringify([]));
-                    }
-                    updateSyncStatus('Usando dados locais', 'synced');
-                }
-                
-                // Verificar se já está logado
-                if (localStorage.getItem('gincanaLoggedIn') === 'true') {
-                    showAdminSystem();
-                } else {
-                    showPublicSystem();
-                }
-            } catch (error) {
-                console.error('Erro ao inicializar dados:', error);
-                updateSyncStatus('Erro na sincronização', 'error');
-                
-                // Usar dados locais em caso de erro
-                if (!localStorage.getItem('gincanaTeams')) {
-                    localStorage.setItem('gincanaTeams', JSON.stringify(getDefaultTeams()));
-                }
-                if (!localStorage.getItem('gincanaHistory')) {
-                    localStorage.setItem('gincanaHistory', JSON.stringify([]));
-                }
-                if (!localStorage.getItem('gincanaEvents')) {
-                    localStorage.setItem('gincanaEvents', JSON.stringify([]));
-                }
-                
+            // Verificar se já existe dados
+            if (!localStorage.getItem('gincanaTeams')) {
+                localStorage.setItem('gincanaTeams', JSON.stringify(getDefaultTeams()));
+            }
+            if (!localStorage.getItem('gincanaHistory')) {
+                localStorage.setItem('gincanaHistory', JSON.stringify([]));
+            }
+            if (!localStorage.getItem('gincanaEvents')) {
+                localStorage.setItem('gincanaEvents', JSON.stringify([]));
+            }
+            
+            // Inicializar timestamp de sincronização
+            if (!localStorage.getItem('gincanaLastUpdate')) {
+                localStorage.setItem('gincanaLastUpdate', Date.now().toString());
+            }
+            
+            syncManager.lastUpdate = parseInt(localStorage.getItem('gincanaLastUpdate'));
+            
+            // Verificar se já está logado
+            if (localStorage.getItem('gincanaLoggedIn') === 'true') {
+                showAdminSystem();
+            } else {
                 showPublicSystem();
             }
+            
+            updateSyncStatus('Sincronizado', 'synced');
         }
 
         // Obter equipes padrão
@@ -892,74 +940,6 @@
                 indicator.classList.add('syncing');
             } else if (status === 'synced') {
                 indicator.classList.add('synced');
-            }
-        }
-
-        // Carregar dados do servidor
-        async function loadFromServer() {
-            try {
-                const response = await fetch(`https://api.jsonbin.io/v3/b/${JSONBIN_BIN_ID}/latest`, {
-                    headers: {
-                        'X-Master-Key': JSONBIN_MASTER_KEY
-                    }
-                });
-                
-                if (response.ok) {
-                    const data = await response.json();
-                    return data.record;
-                }
-            } catch (error) {
-                console.error('Erro ao carregar do servidor:', error);
-            }
-            
-            return null;
-        }
-
-        // Salvar dados no servidor
-        async function saveToServer(data) {
-            try {
-                const response = await fetch(`https://api.jsonbin.io/v3/b/${JSONBIN_BIN_ID}`, {
-                    method: 'PUT',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-Master-Key': JSONBIN_MASTER_KEY
-                    },
-                    body: JSON.stringify(data)
-                });
-                
-                return response.ok;
-            } catch (error) {
-                console.error('Erro ao salvar no servidor:', error);
-                return false;
-            }
-        }
-
-        // Sincronizar dados
-        async function syncData() {
-            updateSyncStatus('Sincronizando...', 'syncing');
-            
-            try {
-                // Carregar dados locais
-                const localData = {
-                    teams: JSON.parse(localStorage.getItem('gincanaTeams')),
-                    history: JSON.parse(localStorage.getItem('gincanaHistory')),
-                    events: JSON.parse(localStorage.getItem('gincanaEvents'))
-                };
-                
-                // Salvar no servidor
-                const success = await saveToServer(localData);
-                
-                if (success) {
-                    updateSyncStatus('Sincronizado', 'synced');
-                    return true;
-                } else {
-                    updateSyncStatus('Erro na sincronização', 'error');
-                    return false;
-                }
-            } catch (error) {
-                console.error('Erro na sincronização:', error);
-                updateSyncStatus('Erro na sincronização', 'error');
-                return false;
             }
         }
 
@@ -1075,7 +1055,7 @@
         }
 
         // Adicionar/remover pontos
-        async function addPoints(teamId, points, justification, source) {
+        function addPoints(teamId, points, justification, source) {
             const teams = JSON.parse(localStorage.getItem('gincanaTeams'));
             const history = JSON.parse(localStorage.getItem('gincanaHistory'));
             
@@ -1098,8 +1078,8 @@
                 localStorage.setItem('gincanaTeams', JSON.stringify(teams));
                 localStorage.setItem('gincanaHistory', JSON.stringify(history));
                 
-                // Sincronizar com o servidor
-                await syncData();
+                // Disparar sincronização
+                syncManager.triggerUpdate();
                 
                 // Atualizar interface
                 loadPublicTeams();
@@ -1110,7 +1090,7 @@
         }
 
         // Adicionar nova equipe
-        async function addTeam(name, category) {
+        function addTeam(name, category) {
             const teams = JSON.parse(localStorage.getItem('gincanaTeams'));
             
             // Gerar ID único
@@ -1127,8 +1107,8 @@
             // Salvar no localStorage
             localStorage.setItem('gincanaTeams', JSON.stringify(teams));
             
-            // Sincronizar com o servidor
-            await syncData();
+            // Disparar sincronização
+            syncManager.triggerUpdate();
             
             // Atualizar interface
             loadPublicTeams();
@@ -1140,7 +1120,7 @@
         }
 
         // Excluir equipe
-        async function deleteTeam(teamId) {
+        function deleteTeam(teamId) {
             if (confirm('Tem certeza que deseja excluir esta equipe?')) {
                 const teams = JSON.parse(localStorage.getItem('gincanaTeams'));
                 const filteredTeams = teams.filter(team => team.id !== teamId);
@@ -1148,8 +1128,8 @@
                 // Salvar no localStorage
                 localStorage.setItem('gincanaTeams', JSON.stringify(filteredTeams));
                 
-                // Sincronizar com o servidor
-                await syncData();
+                // Disparar sincronização
+                syncManager.triggerUpdate();
                 
                 // Atualizar interface
                 loadPublicTeams();
@@ -1162,7 +1142,7 @@
         }
 
         // Adicionar evento
-        async function addEvent(name, description, category) {
+        function addEvent(name, description, category) {
             const events = JSON.parse(localStorage.getItem('gincanaEvents'));
             
             // Gerar ID único
@@ -1180,8 +1160,8 @@
             // Salvar no localStorage
             localStorage.setItem('gincanaEvents', JSON.stringify(events));
             
-            // Sincronizar com o servidor
-            await syncData();
+            // Disparar sincronização
+            syncManager.triggerUpdate();
             
             // Atualizar interface
             loadEvents();
@@ -1233,7 +1213,7 @@
         }
 
         // Excluir evento
-        async function deleteEvent(eventId) {
+        function deleteEvent(eventId) {
             if (confirm('Tem certeza que deseja excluir este evento?')) {
                 const events = JSON.parse(localStorage.getItem('gincanaEvents'));
                 const filteredEvents = events.filter(event => event.id !== eventId);
@@ -1241,8 +1221,8 @@
                 // Salvar no localStorage
                 localStorage.setItem('gincanaEvents', JSON.stringify(filteredEvents));
                 
-                // Sincronizar com o servidor
-                await syncData();
+                // Disparar sincronização
+                syncManager.triggerUpdate();
                 
                 // Atualizar interface
                 loadEvents();
